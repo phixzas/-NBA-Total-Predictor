@@ -51,6 +51,32 @@ pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
+## FastAPI
+
+The Streamlit portfolio app remains available as before. To run the prediction API in a second terminal:
+
+```powershell
+python -m uvicorn api:app --reload
+```
+
+- Interactive API docs: `http://127.0.0.1:8000/docs`
+- Health check: `GET http://127.0.0.1:8000/api/health`
+- Prediction: `POST http://127.0.0.1:8000/api/predict`
+
+Example request body:
+
+```json
+{
+  "home_team": "BOS",
+  "away_team": "NYK",
+  "line": 226.5
+}
+```
+
+The prediction response includes predicted team and total points, the line edge and pick, recent form, rest, and injury information. The API and Streamlit app share the same prediction service and model files.
+
+For browser-based web apps, set `CORS_ORIGINS` to a comma-separated list of allowed origins before starting Uvicorn. The default allows local development on ports 3000 and 5173.
+
 On macOS or Linux, activate the virtual environment with:
 
 ```bash
@@ -62,6 +88,8 @@ source .venv/bin/activate
 ```text
 .
 ├── app.py
+├── api.py
+├── prediction_service.py
 ├── NBA.ipynb
 ├── nba_total_model.pkl
 ├── feature_cols.pkl
