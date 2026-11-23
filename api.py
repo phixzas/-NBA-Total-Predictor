@@ -1,6 +1,7 @@
 import os
 
-from fastapi import FastAPI, HTTPException
+import requests
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -37,6 +38,36 @@ class PredictionRequest(BaseModel):
     line: float = Field(ge=180, le=260, examples=[226.5])
 
 
+def require_formly_access(authorization: str | None, sport: str):
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Sign in to access this model.")
+
+    website_url = os.getenv("FORMLY_API_URL", "").rstrip("/")
+    if not website_url:
+        raise HTTPException(status_code=503, detail="Model access service is not configured.")
+
+    try:
+        response = requests.post(
+            f"{website_url}/api/access/check",
+            headers={"Authorization": authorization},
+            json={"sport": sport},
+            timeout=10,
+        )
+    except requests.RequestException as error:
+        raise HTTPException(status_code=503, detail="Could not verify subscription access.") from error
+
+    if response.status_code == 401:
+        raise HTTPException(status_code=401, detail="Sign in again.")
+    if not response.ok:
+        raise HTTPException(status_code=503, detail="Could not verify subscription access.")
+    try:
+        access = response.json()
+    except requests.exceptions.JSONDecodeError as error:
+        raise HTTPException(status_code=503, detail="Could not verify subscription access.") from error
+    if not isinstance(access, dict) or access.get("active") is not True:
+        raise HTTPException(status_code=403, detail="An active NBA subscription is required.")
+
+
 @app.get('/api/health')
 def health():
     try:
@@ -51,8 +82,15 @@ def health():
     }
 
 
+@app.get('/api/teams')
+def teams(authorization: str | None = Header(default=None)):
+    require_formly_access(authorization, 'NBA')
+    return sorted(NBA_TEAMS)
+
+
 @app.post('/api/predict')
-def predict(request: PredictionRequest):
+def predict(request: PredictionRequest, authorization: str | None = Header(default=None)):
+    require_formly_access(authorization, 'NBA')
     home_team = request.home_team.strip().upper()
     away_team = request.away_team.strip().upper()
     if home_team not in NBA_TEAMS or away_team not in NBA_TEAMS:

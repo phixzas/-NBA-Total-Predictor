@@ -53,7 +53,7 @@ python -m streamlit run app.py
 
 ## FastAPI
 
-The Streamlit portfolio app remains available as before. To run the prediction API in a second terminal:
+Run the prediction API for the FORMLY website:
 
 ```powershell
 python -m uvicorn api:app --reload
@@ -61,6 +61,7 @@ python -m uvicorn api:app --reload
 
 - Interactive API docs: `http://127.0.0.1:8000/docs`
 - Health check: `GET http://127.0.0.1:8000/api/health`
+- Team list: `GET http://127.0.0.1:8000/api/teams`
 - Prediction: `POST http://127.0.0.1:8000/api/predict`
 
 Example request body:
@@ -73,9 +74,13 @@ Example request body:
 }
 ```
 
-The prediction response includes predicted team and total points, the line edge and pick, recent form, rest, and injury information. The API and Streamlit app share the same prediction service and model files.
+The prediction response includes predicted team and total points, the line edge and pick, recent form, rest, and injury information. The API verifies bearer tokens and active NBA subscriptions through the FORMLY website before serving team lists or predictions. Set `FORMLY_API_URL` to the website URL before starting Uvicorn and send the website-issued token in the `Authorization: Bearer <token>` header.
 
 For browser-based web apps, set `CORS_ORIGINS` to a comma-separated list of allowed origins before starting Uvicorn. The default allows local development on ports 3000 and 5173.
+
+## Deploy on Render
+
+The root `render.yaml` defines separate web services for the Streamlit app and FastAPI. Create a Render Blueprint from this repository to deploy both. For the API service, set `FORMLY_API_URL` to the FORMLY website URL and `CORS_ORIGINS` to the allowed frontend origins (comma-separated if there is more than one).
 
 On macOS or Linux, activate the virtual environment with:
 

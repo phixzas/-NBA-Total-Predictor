@@ -8,7 +8,11 @@ st.set_page_config(page_title="NBA Total Predictor", layout="centered")
 st.title("🏀 NBA Total Predictor")
 st.caption("Model asks for Bet MAIN LINE - Type it, Model will predict")
 
-models, feature_cols, history = load_artifacts()
+try:
+    models, feature_cols, history = load_artifacts()
+except Exception as error:
+    st.error(f"Could not load the model or NBA history files: {error}")
+    st.stop()
 st.caption(f"Models loaded: {list(models.keys())} | Features: {len(feature_cols)} | History max: {history['GAME_DATE'].max().date()}")
 
 # ===== GET GAMES FOR NEXT 24H =====
@@ -22,8 +26,16 @@ games_today = []
 seen_ids = set()
 for game_date in [today_us, tomorrow_us]:
     try:
-        data = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={game_date.replace('-','')}", timeout=20).json()
-    except:
+        response = requests.get(
+            f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={game_date.replace('-', '')}",
+            timeout=20,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get('events', []), list):
+            raise ValueError("ESPN returned an invalid scoreboard response.")
+    except (requests.RequestException, ValueError) as error:
+        st.warning(f"Could not load games for {game_date}: {error}")
         continue
     for ev in data.get('events', []):
         if ev.get('id') in seen_ids:
@@ -71,7 +83,7 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
             result = predict_game(home_abbr, away_abbr, line)
         except Exception as error:
             st.error(f"Could not predict {display}: {error}")
-            st.stop()
+            continue
         pred_home = result['predicted_home']
         pred_away = result['predicted_away']
         pred_total = result['predicted_total']
