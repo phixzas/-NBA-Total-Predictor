@@ -86,12 +86,16 @@ def load_injuries_real(force_refresh=False):
         if _INJURY_CACHE and not force_refresh and (time.time() - _INJURY_CACHE_TIME) < _CACHE_TTL:
             return _INJURY_CACHE
 
-        response = requests.get(
-            'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries',
-            timeout=15,
-        )
-        response.raise_for_status()
-        data = response.json()
+        try:
+            response = requests.get(
+                'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries',
+                timeout=15,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except (requests.RequestException, ValueError):
+            # Injury availability should not make the total prediction unavailable.
+            return {}
         injury_cache = {}
         for team_entry in data.get('injuries', []):
             for injury in team_entry.get('injuries', []):
@@ -163,8 +167,39 @@ def predict_game(home_abbr, away_abbr, line):
     feature_dict['HOME_B2B'] = home_features['B2B']
     feature_dict['AWAY_B2B'] = away_features['B2B']
     feature_dict['EXPECTED_TOTAL'] = home_features['PTS_LAST5'] + away_features['PTS_LAST5']
+    feature_dict['EXPECTED_TOTAL_10'] = (
+        home_features['PTS_LAST10'] + away_features['PTS_LAST10']
+    )
     feature_dict['PACE_AVG'] = (home_features['PACE_LAST5'] + away_features['PACE_LAST5']) / 2
     feature_dict['DEF_AVG'] = (home_features['OPP_PTS_LAST5'] + away_features['OPP_PTS_LAST5']) / 2
+    feature_dict['HOME_ADV'] = (
+        home_features['PTS_LAST5'] - home_features['OPP_PTS_LAST5']
+    )
+    feature_dict['AWAY_ADV'] = (
+        away_features['PTS_LAST5'] - away_features['OPP_PTS_LAST5']
+    )
+    feature_dict['PACE_DIFF'] = abs(
+        home_features['PACE_LAST5'] - away_features['PACE_LAST5']
+    )
+    feature_dict['REST_DIFF'] = home_features['REST'] - away_features['REST']
+    feature_dict['OFF_DIFF'] = (
+        home_features['PTS_LAST5'] - away_features['OPP_PTS_LAST5']
+    )
+    feature_dict['DEF_DIFF'] = (
+        away_features['PTS_LAST5'] - home_features['OPP_PTS_LAST5']
+    )
+    feature_dict['FG3_AVG'] = (
+        home_features['FG3_PCT_LAST5'] + away_features['FG3_PCT_LAST5']
+    ) / 2
+    feature_dict['TOV_TOTAL'] = (
+        home_features['TOV_LAST5'] + away_features['TOV_LAST5']
+    )
+    feature_dict['AST_TOTAL'] = (
+        home_features['AST_LAST5'] + away_features['AST_LAST5']
+    )
+    feature_dict['REB_TOTAL'] = (
+        home_features['REB_LAST5'] + away_features['REB_LAST5']
+    )
     for column in feature_cols:
         if column not in feature_dict:
             feature_dict[column] = 0.0

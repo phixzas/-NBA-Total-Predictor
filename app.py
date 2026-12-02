@@ -1,12 +1,102 @@
-import streamlit as st
-import requests
+import hmac
+import os
+import time
 from datetime import datetime, timedelta
+
 import pytz
+import requests
+import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 from prediction_service import load_artifacts, predict_game
+from training_service import retrain_models
+
+
+def get_setting(name):
+    value = os.getenv(name)
+    if value:
+        return value
+    try:
+        return st.secrets.get(name, "")
+    except StreamlitSecretNotFoundError:
+        return ""
+
 
 st.set_page_config(page_title="NBA Total Predictor", layout="centered")
 st.title("🏀 NBA Total Predictor")
 st.caption("Model asks for Bet MAIN LINE - Type it, Model will predict")
+
+retrain_ui_token = get_setting("RETRAIN_UI_TOKEN")
+entered_retrain_token = st.sidebar.text_input(
+    "Admin key for retraining",
+    type="password",
+    help="Retraining is restricted because it uses substantial compute.",
+)
+can_retrain = bool(retrain_ui_token) and hmac.compare_digest(
+    entered_retrain_token,
+    retrain_ui_token,
+)
+if not retrain_ui_token:
+    st.sidebar.caption("Retraining is disabled until RETRAIN_UI_TOKEN is configured.")
+elif not can_retrain:
+    st.sidebar.caption("Enter the admin key to enable model retraining.")
+if st.sidebar.button(
+    "Retrain models now",
+    use_container_width=True,
+    disabled=not can_retrain,
+):
+    with st.spinner("Fetching recent NBA seasons and training the local model..."):
+        try:
+            training_result = retrain_models()
+            load_artifacts.cache_clear()
+        except Exception as error:
+            st.error(f"Local model retraining failed: {error}")
+            st.stop()
+
+    st.success(
+        f"Local model retrained with {training_result['training_games']} games "
+        f"through {training_result['history_through']}."
+    )
+    api_url = get_setting("RETRAIN_API_URL").rstrip("/")
+    api_token = get_setting("RETRAIN_API_TOKEN")
+    if not api_url or not api_token:
+        st.error(
+            "The API model was not retrained. Configure RETRAIN_API_URL and "
+            "RETRAIN_API_TOKEN in the Streamlit service environment."
+        )
+    else:
+        try:
+            response = requests.post(
+                f"{api_url}/api/retrain",
+                headers={"X-Retrain-Token": api_token},
+                timeout=120,
+            )
+            response.raise_for_status()
+            status = response.json()
+            with st.spinner("Waiting for the prediction API model to finish retraining..."):
+                deadline = time.monotonic() + 600
+                while status.get("status") == "running" and time.monotonic() < deadline:
+                    time.sleep(3)
+                    response = requests.get(
+                        f"{api_url}/api/retrain/status",
+                        headers={"X-Retrain-Token": api_token},
+                        timeout=15,
+                    )
+                    response.raise_for_status()
+                    status = response.json()
+            if status.get("status") == "completed":
+                st.success(
+                    "Prediction API model retrained through "
+                    f"{status['result']['history_through']}."
+                )
+            elif status.get("status") == "failed":
+                st.error(f"Prediction API retraining failed: {status.get('error')}")
+            else:
+                st.error(
+                    "Prediction API retraining is still running. "
+                    "Check again before triggering another retrain."
+                )
+        except (requests.RequestException, ValueError, KeyError) as error:
+            st.error(f"Could not complete API retraining: {error}")
 
 try:
     models, feature_cols, history = load_artifacts()
