@@ -1,4 +1,5 @@
 from datetime import date
+import logging
 import os
 from pathlib import Path
 import pickle
@@ -7,10 +8,12 @@ import threading
 import time
 
 import pandas as pd
+import requests
 
 
 BASE_DIR = Path(__file__).resolve().parent
 _RETRAIN_LOCK = threading.Lock()
+logger = logging.getLogger(__name__)
 FEATURE_COLS = [
     'HOME_PTS_LAST5', 'AWAY_PTS_LAST5', 'HOME_OPP_PTS_LAST5', 'AWAY_OPP_PTS_LAST5',
     'HOME_PACE_LAST5', 'AWAY_PACE_LAST5', 'HOME_FG_PCT_LAST5', 'AWAY_FG_PCT_LAST5',
@@ -209,6 +212,27 @@ def _save_history(history):
     os.replace(temporary_path, destination)
 
 
+def _fetch_season_games(leaguegamefinder, season):
+    for attempt in range(3):
+        try:
+            return leaguegamefinder.LeagueGameFinder(
+                season_nullable=season,
+                timeout=120,
+            ).get_data_frames()[0]
+        except requests.exceptions.Timeout as error:
+            if attempt == 2:
+                raise TimeoutError(
+                    f"NBA Stats timed out fetching season {season} after 3 attempts."
+                ) from error
+            delay = 5 * (2 ** attempt)
+            logger.warning(
+                "NBA Stats timed out fetching season %s; retrying in %s seconds.",
+                season,
+                delay,
+            )
+            time.sleep(delay)
+
+
 def retrain_models():
     if not _RETRAIN_LOCK.acquire(blocking=False):
         raise RuntimeError('Model retraining is already running.')
@@ -225,9 +249,7 @@ def _retrain_models():
     all_games = []
     seasons = seasons_to_fetch()
     for season in seasons:
-        games = leaguegamefinder.LeagueGameFinder(
-            season_nullable=season
-        ).get_data_frames()[0]
+        games = _fetch_season_games(leaguegamefinder, season)
         all_games.append(games)
         time.sleep(1.5)
 
