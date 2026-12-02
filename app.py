@@ -52,13 +52,17 @@ if st.button("Retrain models now", use_container_width=True):
         )
         st.stop()
 
-    with st.spinner("Fetching recent NBA seasons and training the local model..."):
+    with st.status("Starting local model retraining...", expanded=True) as progress:
         try:
-            training_result = retrain_models()
+            training_result = retrain_models(
+                progress_callback=lambda message: progress.update(label=message)
+            )
             load_artifacts.cache_clear()
         except Exception as error:
+            progress.update(label="Local model retraining failed", state="error")
             st.error(f"Local model retraining failed: {error}")
             st.stop()
+        progress.update(label="Local model retraining completed", state="complete")
 
     st.success(
         f"Local model retrained with {training_result['training_games']} games "

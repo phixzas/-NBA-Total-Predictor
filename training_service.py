@@ -212,7 +212,7 @@ def _save_history(history):
     os.replace(temporary_path, destination)
 
 
-def _fetch_season_games(leaguegamefinder, season):
+def _fetch_season_games(leaguegamefinder, season, progress_callback=None):
     for attempt in range(3):
         try:
             return leaguegamefinder.LeagueGameFinder(
@@ -225,6 +225,11 @@ def _fetch_season_games(leaguegamefinder, season):
                     f"NBA Stats timed out fetching season {season} after 3 attempts."
                 ) from error
             delay = 5 * (2 ** attempt)
+            if progress_callback:
+                progress_callback(
+                    f"NBA Stats timed out for {season}; retrying "
+                    f"(attempt {attempt + 2} of 3) in {delay}s."
+                )
             logger.warning(
                 "NBA Stats timed out fetching season %s; retrying in %s seconds.",
                 season,
@@ -233,28 +238,42 @@ def _fetch_season_games(leaguegamefinder, season):
             time.sleep(delay)
 
 
-def retrain_models():
+def retrain_models(progress_callback=None):
     if not _RETRAIN_LOCK.acquire(blocking=False):
         raise RuntimeError('Model retraining is already running.')
     try:
-        return _retrain_models()
+        return _retrain_models(progress_callback)
     finally:
         _RETRAIN_LOCK.release()
 
 
-def _retrain_models():
+def _retrain_models(progress_callback=None):
     from nba_api.stats.endpoints import leaguegamefinder
     import xgboost as xgb
 
     all_games = []
     seasons = seasons_to_fetch()
-    for season in seasons:
-        games = _fetch_season_games(leaguegamefinder, season)
+    for index, season in enumerate(seasons, start=1):
+        if progress_callback:
+            progress_callback(
+                f"Fetching NBA Stats data for season {season} ({index}/{len(seasons)})..."
+            )
+        games = _fetch_season_games(
+            leaguegamefinder,
+            season,
+            progress_callback=progress_callback,
+        )
         all_games.append(games)
+        if progress_callback:
+            progress_callback(
+                f"Fetched {len(games)} team-game rows for {season}."
+            )
         time.sleep(1.5)
 
     if not all_games:
         raise RuntimeError('No NBA seasons were fetched.')
+    if progress_callback:
+        progress_callback("Building training features from the fetched games...")
     raw_games = pd.concat(all_games, ignore_index=True)
     raw_games['GAME_DATE'] = pd.to_datetime(raw_games['GAME_DATE'])
     raw_games = raw_games[
@@ -291,14 +310,24 @@ def _retrain_models():
             eval_metric='logloss',
         ),
     }
+    if progress_callback:
+        progress_callback("Training home-points model (1/4)...")
     models['home'].fit(features, training_data['PTS_HOME'])
+    if progress_callback:
+        progress_callback("Training away-points model (2/4)...")
     models['away'].fit(features, training_data['PTS_AWAY'])
+    if progress_callback:
+        progress_callback("Training total-points model (3/4)...")
     models['total'].fit(features, training_data['TOTAL_SCORE'])
+    if progress_callback:
+        progress_callback("Training winner model (4/4)...")
     winner_target = (
         training_data['PTS_HOME'] > training_data['PTS_AWAY']
     ).astype(int)
     models['winner'].fit(features, winner_target)
 
+    if progress_callback:
+        progress_callback("Saving model artifacts and updated game history...")
     _save_artifact(models, 'nba_total_model.pkl')
     _save_artifact(FEATURE_COLS, 'feature_cols.pkl')
     _save_history(history)
