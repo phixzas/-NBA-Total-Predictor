@@ -26,20 +26,19 @@ st.title("🏀 NBA Total Predictor")
 st.caption("Model asks for Bet MAIN LINE - Type it, Model will predict")
 
 retrain_ui_token = get_setting("RETRAIN_UI_TOKEN")
-entered_retrain_token = st.sidebar.text_input(
-    "Admin key for retraining",
+st.subheader("Admin: Model retraining")
+if not retrain_ui_token:
+    st.info("Retraining is disabled. Configure RETRAIN_UI_TOKEN in the app settings to enable it.")
+entered_retrain_token = st.text_input(
+    "Admin key",
     type="password",
-    help="Retraining is restricted because it uses substantial compute.",
+    help="Only the app administrator should enter this key.",
 )
 can_retrain = bool(retrain_ui_token) and hmac.compare_digest(
     entered_retrain_token,
     retrain_ui_token,
 )
-if not retrain_ui_token:
-    st.sidebar.caption("Retraining is disabled until RETRAIN_UI_TOKEN is configured.")
-elif not can_retrain:
-    st.sidebar.caption("Enter the admin key to enable model retraining.")
-if st.sidebar.button(
+if st.button(
     "Retrain models now",
     use_container_width=True,
     disabled=not can_retrain,
@@ -97,6 +96,8 @@ if st.sidebar.button(
                 )
         except (requests.RequestException, ValueError, KeyError) as error:
             st.error(f"Could not complete API retraining: {error}")
+
+st.divider()
 
 try:
     models, feature_cols, history = load_artifacts()

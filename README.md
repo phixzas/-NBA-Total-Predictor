@@ -51,20 +51,24 @@ pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-Click **Retrain models now** in the app sidebar to fetch the latest five NBA
-seasons and train the local model. The API service retrains separately because
-Render does not share files between the Streamlit and API services. To enable
-the button to retrain both:
+The app's main page has an **Admin: Model retraining** section. Configure
+`RETRAIN_UI_TOKEN` in the Streamlit app settings, then enter that key and click
+**Retrain models now** to fetch the latest five NBA seasons and train the local
+model. The API service retrains separately because Render does not share files
+between the Streamlit and API services. To enable the button to retrain both:
 
 - Set `RETRAIN_UI_TOKEN`, `RETRAIN_API_URL`, and `RETRAIN_API_TOKEN` on the
   Streamlit service. Use the API service's base URL for `RETRAIN_API_URL` (for
   example, `https://your-api-service.onrender.com`).
 - Set the same `RETRAIN_API_TOKEN` on the API service.
-- Enter the UI token in the app's sidebar. This prevents public visitors from
-  starting resource-intensive training jobs.
+- `RETRAIN_UI_TOKEN` is the admin password entered in the app. It is separate
+  from the API token. This prevents public visitors from starting
+  resource-intensive training jobs.
 
 On Streamlit Community Cloud, add the Streamlit values under the app's
 **Settings → Secrets**; on Render, add them as service environment variables.
+After adding or changing secrets, restart or redeploy the app so it loads the
+new configuration.
 Render's default filesystem is ephemeral, so newly trained artifacts are lost
 if a service restarts or redeploys unless persistent storage is configured for
 each service.
