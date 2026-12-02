@@ -73,6 +73,11 @@ Render's default filesystem is ephemeral, so newly trained artifacts are lost
 if a service restarts or redeploys unless persistent storage is configured for
 each service.
 
+If clicking **Retrain models now** reports an invalid admin key, verify that
+the entered value exactly matches the Streamlit service's `RETRAIN_UI_TOKEN`.
+The `RETRAIN_API_TOKEN` is a separate credential. After changing a secret,
+restart or redeploy the app so the new value is loaded.
+
 ## FastAPI
 
 Run the prediction API for the FORMLY website:

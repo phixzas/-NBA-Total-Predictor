@@ -38,11 +38,20 @@ can_retrain = bool(retrain_ui_token) and hmac.compare_digest(
     entered_retrain_token,
     retrain_ui_token,
 )
-if st.button(
-    "Retrain models now",
-    use_container_width=True,
-    disabled=not can_retrain,
-):
+if st.button("Retrain models now", use_container_width=True):
+    if not retrain_ui_token:
+        st.error(
+            "Retraining is disabled. Configure RETRAIN_UI_TOKEN in the app settings."
+        )
+        st.stop()
+    if not can_retrain:
+        st.error(
+            "The admin key does not match RETRAIN_UI_TOKEN configured for this app. "
+            "Check the Streamlit app settings and make sure you are not entering "
+            "the separate API token."
+        )
+        st.stop()
+
     with st.spinner("Fetching recent NBA seasons and training the local model..."):
         try:
             training_result = retrain_models()
