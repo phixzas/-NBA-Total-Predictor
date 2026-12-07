@@ -1,7 +1,4 @@
-import hmac
-import logging
 import os
-import threading
 from datetime import date
 
 import requests
@@ -10,12 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from prediction_service import load_artifacts, predict_game
-from training_service import retrain_models
 
-
-logger = logging.getLogger(__name__)
-_retrain_lock = threading.Lock()
-_retrain_status = {'status': 'idle'}
 
 NBA_TEAMS = {
     'ATL', 'BOS', 'BKN', 'CHA', 'CHI', 'CLE', 'DAL', 'DEN', 'DET', 'GSW',
@@ -78,27 +70,6 @@ def require_formly_access(authorization: str | None, sport: str):
         raise HTTPException(status_code=403, detail="An active NBA subscription is required.")
 
 
-def require_retrain_access(retrain_token: str | None):
-    expected_token = os.getenv('RETRAIN_API_TOKEN', '')
-    if not expected_token:
-        raise HTTPException(status_code=503, detail='Model retraining is not configured.')
-    if not retrain_token or not hmac.compare_digest(retrain_token, expected_token):
-        raise HTTPException(status_code=401, detail='Invalid retraining token.')
-
-
-def _run_retraining():
-    global _retrain_status
-    try:
-        result = retrain_models()
-        load_artifacts.cache_clear()
-        _retrain_status = {'status': 'completed', 'result': result}
-    except Exception as error:
-        logger.exception('Model retraining failed.')
-        _retrain_status = {'status': 'failed', 'error': str(error)}
-    finally:
-        _retrain_lock.release()
-
-
 @app.get('/api/health')
 def health():
     try:
@@ -111,29 +82,6 @@ def health():
         'feature_count': len(feature_cols),
         'history_through': history['GAME_DATE'].max().date().isoformat(),
     }
-
-
-@app.post('/api/retrain', status_code=202)
-def start_retraining(x_retrain_token: str | None = Header(default=None)):
-    global _retrain_status
-    require_retrain_access(x_retrain_token)
-    if not _retrain_lock.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail='Model retraining is already running.')
-    _retrain_status = {'status': 'running'}
-    try:
-        worker = threading.Thread(target=_run_retraining, daemon=True)
-        worker.start()
-    except RuntimeError as error:
-        _retrain_status = {'status': 'failed', 'error': str(error)}
-        _retrain_lock.release()
-        raise HTTPException(status_code=500, detail='Could not start model retraining.') from error
-    return _retrain_status
-
-
-@app.get('/api/retrain/status')
-def retraining_status(x_retrain_token: str | None = Header(default=None)):
-    require_retrain_access(x_retrain_token)
-    return dict(_retrain_status)
 
 
 @app.get('/api/teams')

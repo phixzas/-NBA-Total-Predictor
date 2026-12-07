@@ -51,32 +51,37 @@ pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-The app's main page has an **Admin: Model retraining** section. Configure
-`RETRAIN_UI_TOKEN` in the Streamlit app settings, then enter that key and click
-**Retrain models now** to fetch the latest five NBA seasons and train the local
-model. The API service retrains separately because Render does not share files
-between the Streamlit and API services. To enable the button to retrain both:
+The app's **Model retraining** button starts a GitHub Actions workflow; it
+never trains on the Streamlit or API service filesystem. The button is public:
+any visitor can start a retraining run. To enable it, set a fine-grained
+personal access token as `GITHUB_TOKEN`. On Streamlit Community Cloud, add it
+under the app's **Settings → Secrets**:
 
-- Set `RETRAIN_UI_TOKEN`, `RETRAIN_API_URL`, and `RETRAIN_API_TOKEN` on the
-  Streamlit service. Use the API service's base URL for `RETRAIN_API_URL` (for
-  example, `https://your-api-service.onrender.com`).
-- Set the same `RETRAIN_API_TOKEN` on the API service.
-- `RETRAIN_UI_TOKEN` is the admin password entered in the app. It is separate
-  from the API token. This prevents public visitors from starting
-  resource-intensive training jobs.
+```toml
+GITHUB_TOKEN = "github_pat_your_fine_grained_token"
+```
 
-On Streamlit Community Cloud, add the Streamlit values under the app's
-**Settings → Secrets**; on Render, add them as service environment variables.
-After adding or changing secrets, restart or redeploy the app so it loads the
-new configuration.
-Render's default filesystem is ephemeral, so newly trained artifacts are lost
-if a service restarts or redeploys unless persistent storage is configured for
-each service.
+For Render, set `GITHUB_TOKEN` as an environment variable on the Streamlit
+service. Keep the token private and restrict it to this repository. It needs
+**Contents: Read and write** permission to dispatch the repository event, and
+**Actions: Read** permission so the app can link directly to the created
+workflow run. Actions write permission is not required by the app.
 
-If clicking **Retrain models now** reports an invalid admin key, verify that
-the entered value exactly matches the Streamlit service's `RETRAIN_UI_TOKEN`.
-The `RETRAIN_API_TOKEN` is a separate credential. After changing a secret,
-restart or redeploy the app so the new value is loaded.
+The workflow must exist on the repository's default branch and be named
+`.github/workflows/daily-model-retraining.yml`. In GitHub, enable Actions and
+allow repository workflows to have **read and write** access to repository
+contents; the workflow uses that permission to commit updated model files.
+If branch protection is enabled, allow the Actions bot to push to `main`.
+
+Click **Retrain models now** and follow the linked workflow run in the
+repository's **Actions** tab. A successful run commits
+`nba_total_model.pkl`, `feature_cols.pkl`, and `nba_5years_history.csv` to
+`main`; if none changed, the workflow succeeds without creating an empty
+commit. Ensure the Streamlit app deploys from `main` and redeploys on pushes
+(or redeploy it after the workflow commit). The Render services in `render.yaml`
+are configured to deploy on each commit, so the new artifacts are picked up
+after deployment. The app also detects changed artifact files rather than
+retaining stale in-process copies.
 
 ## FastAPI
 
@@ -116,7 +121,8 @@ Africa/Lagos time** (16:00 UTC). It fetches the latest completed NBA games,
 updates `nba_total_model.pkl`, `feature_cols.pkl`, and
 `nba_5years_history.csv`, and commits those files to the repository only when
 they change. GitHub's scheduled workflows can start a little after their
-scheduled time.
+scheduled time. The same workflow also accepts the `retrain-nba-model`
+repository-dispatch event used by the Streamlit button.
 
 To enable it, ensure GitHub Actions is enabled for the repository and that
 repository **Settings → Actions → General → Workflow permissions** allows

@@ -7,11 +7,7 @@ services:
     startCommand: streamlit run app.py --server.address 0.0.0.0 --server.port $PORT --server.headless true
     healthCheckPath: /
     envVars:
-      - key: RETRAIN_UI_TOKEN
-        sync: false
-      - key: RETRAIN_API_URL
-        sync: false
-      - key: RETRAIN_API_TOKEN
+      - key: GITHUB_TOKEN
         sync: false
 
   - type: web
@@ -25,6 +21,4 @@ services:
       - key: FORMLY_API_URL
         sync: false
       - key: CORS_ORIGINS
-        sync: false
-      - key: RETRAIN_API_TOKEN
         sync: false

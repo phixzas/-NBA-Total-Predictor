@@ -58,8 +58,21 @@ _CACHE_TTL = 900
 _INJURY_CACHE_LOCK = threading.Lock()
 
 
-@lru_cache(maxsize=1)
 def load_artifacts():
+    artifact_paths = (
+        BASE_DIR / 'nba_total_model.pkl',
+        BASE_DIR / 'feature_cols.pkl',
+        BASE_DIR / 'nba_5years_history.csv',
+    )
+    signature = tuple(
+        (path.stat().st_mtime_ns, path.stat().st_size)
+        for path in artifact_paths
+    )
+    return _load_artifacts(signature)
+
+
+@lru_cache(maxsize=1)
+def _load_artifacts(signature):
     with (BASE_DIR / 'nba_total_model.pkl').open('rb') as model_file:
         models = pickle.load(model_file)
     if not isinstance(models, dict):

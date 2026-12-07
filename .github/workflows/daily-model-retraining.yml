@@ -1,6 +1,9 @@
 name: Daily NBA model retraining
+run-name: Retrain NBA models - ${{ github.event.client_payload.request_id || github.run_id }}
 
 on:
+  repository_dispatch:
+    types: [retrain-nba-model]
   schedule:
     - cron: '0 16 * * *'
   workflow_dispatch:
@@ -19,6 +22,8 @@ jobs:
     steps:
       - name: Check out the default branch
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -44,4 +49,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add nba_total_model.pkl feature_cols.pkl nba_5years_history.csv
           git commit -m "Retrain NBA model with latest data"
-          git push
+          git push origin HEAD:main

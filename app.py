@@ -1,114 +1,46 @@
-import hmac
 import os
-import time
 from datetime import datetime, timedelta
 
 import pytz
 import requests
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
+from github_actions import dispatch_retraining
 from prediction_service import ESPN_TO_NBA, load_artifacts, predict_game
-from training_service import retrain_models
 
 
-def get_setting(name):
-    value = os.getenv(name)
-    if value:
-        return value
+def get_github_token():
     try:
-        return st.secrets.get(name, "")
-    except StreamlitSecretNotFoundError:
-        return ""
+        return st.secrets["GITHUB_TOKEN"]
+    except (KeyError, StreamlitSecretNotFoundError):
+        return os.getenv("GITHUB_TOKEN", "")
 
 
 st.set_page_config(page_title="NBA Total Predictor", layout="centered")
 st.title("🏀 NBA Total Predictor")
 st.caption("Model asks for Bet MAIN LINE - Type it, Model will predict")
 
-retrain_ui_token = get_setting("RETRAIN_UI_TOKEN")
-st.subheader("Admin: Model retraining")
-if not retrain_ui_token:
-    st.info("Retraining is disabled. Configure RETRAIN_UI_TOKEN in the app settings to enable it.")
-entered_retrain_token = st.text_input(
-    "Admin key",
-    type="password",
-    help="Only the app administrator should enter this key.",
-)
-can_retrain = bool(retrain_ui_token) and hmac.compare_digest(
-    entered_retrain_token,
-    retrain_ui_token,
-)
+st.subheader("Model retraining")
+st.caption("Anyone with access to this app can start a GitHub retraining run.")
 if st.button("Retrain models now", use_container_width=True):
-    if not retrain_ui_token:
+    github_token = get_github_token()
+    if not github_token:
         st.error(
-            "Retraining is disabled. Configure RETRAIN_UI_TOKEN in the app settings."
+            "GitHub retraining is not configured. Add GITHUB_TOKEN to the "
+            "Streamlit secrets or service environment."
         )
         st.stop()
-    if not can_retrain:
-        st.error(
-            "The admin key does not match RETRAIN_UI_TOKEN configured for this app. "
-            "Check the Streamlit app settings and make sure you are not entering "
-            "the separate API token."
-        )
+    try:
+        workflow_run_url = dispatch_retraining(github_token)
+    except (requests.RequestException, ValueError) as error:
+        st.error(f"Could not start GitHub retraining: {error}")
         st.stop()
-
-    with st.status("Starting local model retraining...", expanded=True) as progress:
-        try:
-            training_result = retrain_models(
-                progress_callback=lambda message: progress.update(label=message)
-            )
-            load_artifacts.cache_clear()
-        except Exception as error:
-            progress.update(label="Local model retraining failed", state="error")
-            st.error(f"Local model retraining failed: {error}")
-            st.stop()
-        progress.update(label="Local model retraining completed", state="complete")
 
     st.success(
-        f"Local model retrained with {training_result['training_games']} games "
-        f"through {training_result['history_through']}."
+        "GitHub retraining started. After it succeeds, the updated model files "
+        "will be committed to GitHub."
     )
-    api_url = get_setting("RETRAIN_API_URL").rstrip("/")
-    api_token = get_setting("RETRAIN_API_TOKEN")
-    if not api_url or not api_token:
-        st.error(
-            "The API model was not retrained. Configure RETRAIN_API_URL and "
-            "RETRAIN_API_TOKEN in the Streamlit service environment."
-        )
-    else:
-        try:
-            response = requests.post(
-                f"{api_url}/api/retrain",
-                headers={"X-Retrain-Token": api_token},
-                timeout=120,
-            )
-            response.raise_for_status()
-            status = response.json()
-            with st.spinner("Waiting for the prediction API model to finish retraining..."):
-                deadline = time.monotonic() + 600
-                while status.get("status") == "running" and time.monotonic() < deadline:
-                    time.sleep(3)
-                    response = requests.get(
-                        f"{api_url}/api/retrain/status",
-                        headers={"X-Retrain-Token": api_token},
-                        timeout=15,
-                    )
-                    response.raise_for_status()
-                    status = response.json()
-            if status.get("status") == "completed":
-                st.success(
-                    "Prediction API model retrained through "
-                    f"{status['result']['history_through']}."
-                )
-            elif status.get("status") == "failed":
-                st.error(f"Prediction API retraining failed: {status.get('error')}")
-            else:
-                st.error(
-                    "Prediction API retraining is still running. "
-                    "Check again before triggering another retrain."
-                )
-        except (requests.RequestException, ValueError, KeyError) as error:
-            st.error(f"Could not complete API retraining: {error}")
+    st.markdown(f"[Open the GitHub Actions run]({workflow_run_url})")
 
 st.divider()
 
