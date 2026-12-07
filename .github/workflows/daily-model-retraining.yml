@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   retrain:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 90
     steps:
       - name: Check out the default branch
@@ -39,14 +39,25 @@ jobs:
         run: python -c "from training_service import retrain_models; print(retrain_models())"
 
       - name: Commit updated model artifacts
+        shell: pwsh
         run: |
-          if git diff --quiet -- nba_total_model.pkl feature_cols.pkl nba_5years_history.csv; then
-            echo "Training produced no artifact changes."
+          git diff --quiet -- nba_total_model.pkl feature_cols.pkl nba_5years_history.csv
+          $diffExitCode = $LASTEXITCODE
+          if ($diffExitCode -eq 0) {
+            Write-Output "Training produced no artifact changes."
             exit 0
-          fi
+          }
+          if ($diffExitCode -ne 1) {
+            throw "Could not check for updated model artifacts (git diff exit code $diffExitCode)."
+          }
 
           git config user.name "github-actions[bot]"
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure the Git author name." }
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure the Git author email." }
           git add nba_total_model.pkl feature_cols.pkl nba_5years_history.csv
+          if ($LASTEXITCODE -ne 0) { throw "Could not stage updated model artifacts." }
           git commit -m "Retrain NBA model with latest data"
+          if ($LASTEXITCODE -ne 0) { throw "Could not commit updated model artifacts." }
           git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw "Could not push updated model artifacts to main." }

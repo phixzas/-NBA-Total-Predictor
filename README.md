@@ -139,6 +139,28 @@ Each committed model update adds to the repository's history. On Render, model
 artifacts are otherwise stored on ephemeral, service-specific filesystems, so
 the GitHub commit is what preserves and distributes each successful update.
 
+### Configure the self-hosted Actions runner
+
+The NBA Stats endpoint is reachable from the Windows development machine but
+times out from GitHub-hosted runners. The retraining workflow therefore targets
+a **self-hosted Windows x64 runner**. Training still runs as a GitHub Actions
+job, but it uses the runner machine's network connection. The runner must be
+online whenever a scheduled or manually dispatched job starts; otherwise the
+job waits for a runner.
+
+1. Push the workflow change to `main`.
+2. In GitHub, open **Settings → Actions → Runners → New self-hosted runner**,
+   select **Windows x64**, then follow the generated setup instructions on the
+   Windows machine that can reach `stats.nba.com`.
+3. Keep the runner process running. For a persistent Windows service, follow
+   GitHub's instructions to install and start the runner service.
+4. Confirm the repository's **Actions → Runners** page shows it as **Idle**,
+   then click **Retrain models now**.
+
+Do not share or commit the runner registration token. The retrain button is
+public, so any visitor can trigger a job on this machine and consume its
+resources. Restrict access to the app if that is not acceptable.
+
 On macOS or Linux, activate the virtual environment with:
 
 ```bash
