@@ -2,6 +2,7 @@ services:
   - type: web
     name: nba-total-predictor
     runtime: python
+    autoDeployTrigger: commit
     buildCommand: pip install -r requirements.txt
     startCommand: streamlit run app.py --server.address 0.0.0.0 --server.port $PORT --server.headless true
     healthCheckPath: /
@@ -16,6 +17,7 @@ services:
   - type: web
     name: nba-total-predictor-api
     runtime: python
+    autoDeployTrigger: commit
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health

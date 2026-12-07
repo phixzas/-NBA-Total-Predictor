@@ -109,6 +109,30 @@ For browser-based web apps, set `CORS_ORIGINS` to a comma-separated list of allo
 
 The root `render.yaml` defines separate web services for the Streamlit app and FastAPI. Create a Render Blueprint from this repository to deploy both. For the API service, set `FORMLY_API_URL` to the FORMLY website URL and `CORS_ORIGINS` to the allowed frontend origins (comma-separated if there is more than one).
 
+### Automatic daily retraining
+
+The GitHub Actions workflow retrains the models every day at **5:00 PM
+Africa/Lagos time** (16:00 UTC). It fetches the latest completed NBA games,
+updates `nba_total_model.pkl`, `feature_cols.pkl`, and
+`nba_5years_history.csv`, and commits those files to the repository only when
+they change. GitHub's scheduled workflows can start a little after their
+scheduled time.
+
+To enable it, ensure GitHub Actions is enabled for the repository and that
+repository **Settings → Actions → General → Workflow permissions** allows
+read/write access. The workflow must be on the default branch, and branch
+protection must allow its Actions bot to push artifact commits. Both Render
+services should be connected to this repository with automatic deploys
+enabled; the Blueprint configures deployment on each commit. A successful
+artifact commit then triggers both services to deploy the same updated model
+and history. You can also run the workflow manually from GitHub's **Actions**
+tab. Check that tab for training failures; a failed fetch or training run does
+not commit artifacts.
+
+Each committed model update adds to the repository's history. On Render, model
+artifacts are otherwise stored on ephemeral, service-specific filesystems, so
+the GitHub commit is what preserves and distributes each successful update.
+
 On macOS or Linux, activate the virtual environment with:
 
 ```bash
