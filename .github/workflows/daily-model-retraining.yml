@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   retrain:
-    runs-on: [self-hosted, Windows, X64]
+    runs-on: windows-latest
     timeout-minutes: 90
     steps:
       - name: Check out the default branch
