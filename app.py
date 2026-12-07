@@ -7,7 +7,7 @@ import pytz
 import requests
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
-from prediction_service import load_artifacts, predict_game
+from prediction_service import ESPN_TO_NBA, load_artifacts, predict_game
 from training_service import retrain_models
 
 
@@ -112,6 +112,7 @@ if st.button("Retrain models now", use_container_width=True):
 
 st.divider()
 
+
 try:
     models, feature_cols, history = load_artifacts()
 except Exception as error:
@@ -120,7 +121,6 @@ except Exception as error:
 st.caption(f"Models loaded: {list(models.keys())} | Features: {len(feature_cols)} | History max: {history['GAME_DATE'].max().date()}")
 
 # ===== GET GAMES FOR NEXT 24H =====
-ESPN_TO_NBA = {'GS':'GSW','WSH':'WAS','NO':'NOP','NY':'NYK','SA':'SAS','UTAH':'UTA','PHX':'PHX'}
 us_now = datetime.now(pytz.timezone('US/Eastern'))
 today_us = us_now.strftime('%Y-%m-%d')
 tomorrow_us = (us_now + timedelta(days=1)).strftime('%Y-%m-%d')
@@ -153,7 +153,12 @@ for game_date in [today_us, tomorrow_us]:
         away = next((c for c in comps if c.get('homeAway')=='away'), {})
         h = ESPN_TO_NBA.get(home.get('team',{}).get('abbreviation','???'), home.get('team',{}).get('abbreviation','???'))
         a = ESPN_TO_NBA.get(away.get('team',{}).get('abbreviation','???'), away.get('team',{}).get('abbreviation','???'))
-        games_today.append({'home':h,'away':a,'status':status.get('description','Scheduled')})
+        games_today.append({
+            'home': h,
+            'away': a,
+            'status': status.get('description', 'Scheduled'),
+            'game_date': game_date,
+        })
 
 st.subheader(f"Next 24h: {len(games_today)} games")
 if len(games_today) == 0:
@@ -178,13 +183,22 @@ for i, g in enumerate(games_today):
 # ===== STEP 2: PREDICT BUTTON =====
 if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True):
     st.subheader("Results")
+    st.caption(
+        "Injury reports come from ESPN's live feed, not model retraining, "
+        "and may be delayed."
+    )
     for g in games_today:
         home_abbr, away_abbr = g['home'], g['away']
         display = f"{away_abbr} @ {home_abbr}"
         line = lines[display]
 
         try:
-            result = predict_game(home_abbr, away_abbr, line)
+            result = predict_game(
+                home_abbr,
+                away_abbr,
+                line,
+                game_date=g['game_date'],
+            )
         except Exception as error:
             st.error(f"Could not predict {display}: {error}")
             continue
@@ -197,6 +211,16 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
         home_out = result['injuries']['home']['out_count']
         away_inj = result['injuries']['away']['report']
         away_out = result['injuries']['away']['out_count']
+        home_injury_display = (
+            home_inj
+            if 'unavailable' in home_inj.lower()
+            else f"{home_inj} (OUT {home_out})"
+        )
+        away_injury_display = (
+            away_inj
+            if 'unavailable' in away_inj.lower()
+            else f"{away_inj} (OUT {away_out})"
+        )
         hf_last5 = result['recent_points']['home']
         af_last5 = result['recent_points']['away']
         home_rest = result['rest']['home']
@@ -219,7 +243,15 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
             st.markdown(f"**{display}**")
             st.write(f"Pred: **{home_abbr} {pred_home:.1f} - {away_abbr} {pred_away:.1f} = Total {pred_total:.1f}** (Base {result['base_prediction']:.1f} + Adj {result['home_adjustment']:+.1f}/{result['away_adjustment']:+.1f}){winner_text}")
             st.write(f"Model: **{pred_total:.1f}** | Line: **{line}** | Edge: **{edge:+.1f}** | Pick: **{pick}**")
-            st.write(f"Inj: HOME {home_inj} (OUT {home_out}) | AWAY {away_inj} (OUT {away_out})")
-            st.write(f"Last5: HOME {hf_last5:.1f} | AWAY {af_last5:.1f} | Rest: {home_rest['days']} ({home_rest['actual_days']}d) / {away_rest['days']} ({away_rest['actual_days']}d)")
+            st.write(
+                f"Inj: HOME {home_injury_display} | "
+                f"AWAY {away_injury_display}"
+            )
+            st.write(
+                f"Last5: HOME {hf_last5:.1f} | AWAY {af_last5:.1f} | "
+                f"Rest (model/calendar days): HOME {home_rest['days']}/"
+                f"{home_rest['actual_days']}d / AWAY {away_rest['days']}/"
+                f"{away_rest['actual_days']}d"
+            )
             st.markdown(f":{color}[{badge}]")
             st.divider()

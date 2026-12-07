@@ -2,6 +2,7 @@ import hmac
 import logging
 import os
 import threading
+from datetime import date
 
 import requests
 from fastapi import FastAPI, Header, HTTPException
@@ -44,6 +45,7 @@ class PredictionRequest(BaseModel):
     home_team: str = Field(min_length=3, max_length=3, examples=['BOS'])
     away_team: str = Field(min_length=3, max_length=3, examples=['NYK'])
     line: float = Field(ge=180, le=260, examples=[226.5])
+    game_date: date | None = None
 
 
 def require_formly_access(authorization: str | None, sport: str):
@@ -150,6 +152,11 @@ def predict(request: PredictionRequest, authorization: str | None = Header(defau
     if home_team == away_team:
         raise HTTPException(status_code=422, detail='Home and away teams must be different.')
     try:
-        return predict_game(home_team, away_team, request.line)
+        return predict_game(
+            home_team,
+            away_team,
+            request.line,
+            game_date=request.game_date,
+        )
     except Exception as error:
         raise HTTPException(status_code=502, detail=f'Prediction failed: {error}') from error

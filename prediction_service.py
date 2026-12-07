@@ -1,4 +1,5 @@
 from functools import lru_cache
+import logging
 from pathlib import Path
 import pickle
 import threading
@@ -9,6 +10,15 @@ import requests
 
 
 BASE_DIR = Path(__file__).resolve().parent
+logger = logging.getLogger(__name__)
+ESPN_TO_NBA = {
+    'GS': 'GSW',
+    'WSH': 'WAS',
+    'NO': 'NOP',
+    'NY': 'NYK',
+    'SA': 'SAS',
+    'UTAH': 'UTA',
+}
 STAR_PLAYERS = {
     'Jayson Tatum': -4.0, 'Jaylen Brown': -3.0, 'Giannis Antetokounmpo': -4.5,
     'Joel Embiid': -4.0, 'Tyrese Maxey': -2.5, 'Jalen Brunson': -3.5,
@@ -28,9 +38,10 @@ STAR_PLAYERS = {
     'Alperen Sengun': -2.5, 'Jalen Green': -2.0, 'Karl-Anthony Towns': -2.5,
 }
 
-_INJURY_CACHE = {}
+_INJURY_CACHE_UNAVAILABLE = object()
+_INJURY_CACHE = None
 _INJURY_CACHE_TIME = 0
-_CACHE_TTL = 3600
+_CACHE_TTL = 900
 _INJURY_CACHE_LOCK = threading.Lock()
 
 
@@ -50,7 +61,12 @@ def load_artifacts():
     return models, feature_cols, history
 
 
-def get_team_live_features(team_abbr, hist_df):
+def get_team_live_features(team_abbr, hist_df, game_date=None):
+    target_date = (
+        pd.Timestamp(game_date).normalize()
+        if game_date is not None
+        else pd.Timestamp(pd.Timestamp.now(tz='America/New_York').date())
+    )
     df = hist_df[hist_df['TEAM_ABBREVIATION'] == team_abbr].copy()
     df = df.sort_values('GAME_DATE').tail(25)
     if len(df) == 0:
@@ -70,9 +86,13 @@ def get_team_live_features(team_abbr, hist_df):
         out[f'{col}_LAST5'] = df[col].ewm(span=5, adjust=False).mean().iloc[-1]
         out[f'{col}_LAST10'] = df[col].ewm(span=10, adjust=False).mean().iloc[-1]
         out[f'{col}_SEASON'] = df[col].rolling(20, min_periods=1).mean().iloc[-1]
-    last_date = df['GAME_DATE'].iloc[-1]
-    rest_real = (pd.Timestamp.now().normalize() - last_date).days
-    rest = max(1, min(rest_real, 3))
+    last_date = pd.Timestamp(df['GAME_DATE'].iloc[-1]).normalize()
+    rest_real = (target_date - last_date).days
+    if rest_real < 0:
+        raise ValueError(
+            f'{team_abbr} has a recorded game after the prediction date.'
+        )
+    rest = max(1, min(rest_real, 4))
     out['REST'] = rest
     out['REST_REAL'] = rest_real
     out['B2B'] = 1 if rest == 1 else 0
@@ -83,7 +103,13 @@ def get_team_live_features(team_abbr, hist_df):
 def load_injuries_real(force_refresh=False):
     global _INJURY_CACHE, _INJURY_CACHE_TIME
     with _INJURY_CACHE_LOCK:
-        if _INJURY_CACHE and not force_refresh and (time.time() - _INJURY_CACHE_TIME) < _CACHE_TTL:
+        if (
+            not force_refresh
+            and _INJURY_CACHE is not None
+            and (time.time() - _INJURY_CACHE_TIME) < _CACHE_TTL
+        ):
+            if _INJURY_CACHE is _INJURY_CACHE_UNAVAILABLE:
+                return None
             return _INJURY_CACHE
 
         try:
@@ -93,17 +119,27 @@ def load_injuries_real(force_refresh=False):
             )
             response.raise_for_status()
             data = response.json()
-        except (requests.RequestException, ValueError):
-            # Injury availability should not make the total prediction unavailable.
-            return {}
+            if not isinstance(data, dict) or not isinstance(data.get('injuries'), list):
+                raise ValueError('ESPN returned an invalid injury report.')
+        except (requests.RequestException, ValueError) as error:
+            logger.warning('Could not load the ESPN injury report: %s', error)
+            _INJURY_CACHE = _INJURY_CACHE_UNAVAILABLE
+            _INJURY_CACHE_TIME = time.time()
+            return None
         injury_cache = {}
         for team_entry in data.get('injuries', []):
             for injury in team_entry.get('injuries', []):
                 athlete = injury.get('athlete', {})
                 name = athlete.get('displayName', 'Unknown')
                 status = injury.get('status', 'Out')
-                abbr = athlete.get('team', {}).get('abbreviation', '')
+                athlete_team = athlete.get('team')
+                abbr = (
+                    athlete_team.get('abbreviation', '')
+                    if isinstance(athlete_team, dict)
+                    else ''
+                )
                 if abbr:
+                    abbr = ESPN_TO_NBA.get(abbr, abbr)
                     injury_cache.setdefault(abbr, []).append({'name': name, 'status': status})
         _INJURY_CACHE = injury_cache
         _INJURY_CACHE_TIME = time.time()
@@ -111,7 +147,10 @@ def load_injuries_real(force_refresh=False):
 
 
 def get_injuries_live(team_abbr):
-    players = load_injuries_real().get(team_abbr, [])
+    injury_report = load_injuries_real()
+    if injury_report is None:
+        return 'ESPN injury report unavailable', 0, 0.0
+    players = injury_report.get(team_abbr, [])
     if not players:
         return 'Healthy', 0, 0.0
     out_count = 0
@@ -138,7 +177,7 @@ def get_injuries_live(team_abbr):
     return ', '.join(parts), out_count, adjustment
 
 
-def predict_game(home_abbr, away_abbr, line):
+def predict_game(home_abbr, away_abbr, line, game_date=None):
     models, feature_cols, history = load_artifacts()
     model_total = models.get('total')
     model_home = models.get('home')
@@ -147,8 +186,8 @@ def predict_game(home_abbr, away_abbr, line):
 
     home_injuries, home_out, home_adjustment = get_injuries_live(home_abbr)
     away_injuries, away_out, away_adjustment = get_injuries_live(away_abbr)
-    home_features = get_team_live_features(home_abbr, history)
-    away_features = get_team_live_features(away_abbr, history)
+    home_features = get_team_live_features(home_abbr, history, game_date)
+    away_features = get_team_live_features(away_abbr, history, game_date)
 
     feature_dict = {}
     feature_names = [
