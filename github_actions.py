@@ -33,7 +33,30 @@ def dispatch_retraining(token):
         },
         timeout=15,
     )
-    response.raise_for_status()
+    if not response.ok:
+        try:
+            error_body = response.json()
+        except ValueError:
+            error_body = {}
+        github_message = (
+            error_body.get('message')
+            if isinstance(error_body, dict)
+            else None
+        ) or response.text or 'No error details returned.'
+        accepted_permissions = response.headers.get(
+            'X-Accepted-GitHub-Permissions'
+        )
+        permission_detail = (
+            f' GitHub reports required permissions: {accepted_permissions}.'
+            if accepted_permissions
+            else ''
+        )
+        raise ValueError(
+            f'GitHub repository dispatch failed ({response.status_code}): '
+            f'{github_message}.{permission_detail} Check that GITHUB_TOKEN is '
+            'a fine-grained token with access to this repository and '
+            'Contents: Read and write permission.'
+        )
 
     workflow_url = (
         f'https://github.com/{GITHUB_REPOSITORY}/actions/workflows/'

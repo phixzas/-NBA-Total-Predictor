@@ -13,6 +13,7 @@ class RetrainFlowTests(unittest.TestCase):
     @patch('github_actions.requests.post')
     def test_dispatch_returns_the_matching_workflow_run(self, post, get):
         post_response = Mock()
+        post_response.ok = True
         post_response.raise_for_status.return_value = None
         post.return_value = post_response
         runs_response = Mock()
@@ -45,6 +46,26 @@ class RetrainFlowTests(unittest.TestCase):
             post.call_args.kwargs['headers']['Authorization'],
             'Bearer test-token',
         )
+
+    @patch('github_actions.requests.post')
+    def test_dispatch_error_includes_github_reason_and_permission_hint(self, post):
+        response = Mock()
+        response.ok = False
+        response.status_code = 403
+        response.json.return_value = {
+            'message': 'Resource not accessible by personal access token'
+        }
+        response.headers = {
+            'X-Accepted-GitHub-Permissions': 'contents=write'
+        }
+        post.return_value = response
+
+        with self.assertRaisesRegex(
+            ValueError,
+            'Resource not accessible by personal access token.*'
+            'required permissions: contents=write.*Contents: Read and write',
+        ):
+            github_actions.dispatch_retraining('test-token')
 
     def test_load_artifacts_reloads_when_deployed_files_change(self):
         prediction_service._load_artifacts.cache_clear()
