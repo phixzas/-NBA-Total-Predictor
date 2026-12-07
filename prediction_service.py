@@ -89,7 +89,9 @@ def get_team_live_features(team_abbr, hist_df, game_date=None):
             out[f'{col}_LAST10'] = out[f'{col}_LAST5']
             out[f'{col}_SEASON'] = out[f'{col}_LAST5']
         out['REST'] = 2
-        out['REST_REAL'] = 99
+        out['REST_GAP'] = None
+        out['REST_REAL'] = None
+        out['LAST_DATE'] = None
         out['B2B'] = 0
         return out
 
@@ -105,8 +107,9 @@ def get_team_live_features(team_abbr, hist_df, game_date=None):
         raise ValueError(
             f'{team_abbr} has a recorded game after the prediction date.'
         )
-    rest = max(1, min(rest_gap, 4))
+    rest = max(rest_gap, 1)
     out['REST'] = rest
+    out['REST_GAP'] = rest_gap
     out['REST_REAL'] = max(rest_gap - 1, 0)
     out['B2B'] = 1 if rest_gap == 1 else 0
     out['LAST_DATE'] = last_date
@@ -447,7 +450,25 @@ def predict_game(home_abbr, away_abbr, line, game_date=None):
             'away': away_features['PTS_LAST5'],
         },
         'rest': {
-            'home': {'days': home_features['REST'], 'actual_days': home_features['REST_REAL']},
-            'away': {'days': away_features['REST'], 'actual_days': away_features['REST_REAL']},
+            'home': {
+                'days': home_features['REST'],
+                'actual_days': home_features['REST_REAL'],
+                'game_gap': home_features['REST_GAP'],
+                'last_game_date': (
+                    home_features['LAST_DATE'].date().isoformat()
+                    if home_features['LAST_DATE'] is not None
+                    else None
+                ),
+            },
+            'away': {
+                'days': away_features['REST'],
+                'actual_days': away_features['REST_REAL'],
+                'game_gap': away_features['REST_GAP'],
+                'last_game_date': (
+                    away_features['LAST_DATE'].date().isoformat()
+                    if away_features['LAST_DATE'] is not None
+                    else None
+                ),
+            },
         },
     }

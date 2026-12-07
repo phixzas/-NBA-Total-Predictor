@@ -237,6 +237,20 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
         af_last5 = result['recent_points']['away']
         home_rest = result['rest']['home']
         away_rest = result['rest']['away']
+        home_rest_text = (
+            f"last game {home_rest['last_game_date']}; "
+            f"gap {home_rest['game_gap']}d; {home_rest['actual_days']} off; "
+            f"model input {home_rest['days']}"
+            if home_rest['last_game_date']
+            else 'last game date unavailable'
+        )
+        away_rest_text = (
+            f"last game {away_rest['last_game_date']}; "
+            f"gap {away_rest['game_gap']}d; {away_rest['actual_days']} off; "
+            f"model input {away_rest['days']}"
+            if away_rest['last_game_date']
+            else 'last game date unavailable'
+        )
         winner_text = ''
         if result['winner'] is not None:
             agreement = '✅' if result['winner_agrees'] else '⚠️ DISAGREE'
@@ -261,9 +275,7 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
             )
             st.write(
                 f"Last5: HOME {hf_last5:.1f} | AWAY {af_last5:.1f} | "
-                f"Rest (model gap, days off): HOME {home_rest['days']} gap, "
-                f"{home_rest['actual_days']} off | AWAY {away_rest['days']} "
-                f"gap, {away_rest['actual_days']} off"
+                f"Rest: HOME {home_rest_text} | AWAY {away_rest_text}"
             )
             st.markdown(f":{color}[{badge}]")
             st.divider()

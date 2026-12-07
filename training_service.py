@@ -113,7 +113,7 @@ def _build_training_data(games):
     history['REST_DAYS'] = (
         history['GAME_DATE'] - history['PREV_DATE']
     ).dt.days.fillna(3)
-    history['REST_CLIP'] = history['REST_DAYS'].clip(1, 4)
+    history['REST_FEATURE'] = history['REST_DAYS'].clip(lower=1)
     history['IS_B2B'] = (history['REST_DAYS'] == 1).astype(int)
 
     for column in BASE_STATS:
@@ -150,8 +150,8 @@ def _build_training_data(games):
             row[f'HOME_{stat}'] = home[stat]
             row[f'AWAY_{stat}'] = away[stat]
 
-        row['HOME_REST'] = home['REST_CLIP']
-        row['AWAY_REST'] = away['REST_CLIP']
+        row['HOME_REST'] = home['REST_FEATURE']
+        row['AWAY_REST'] = away['REST_FEATURE']
         row['HOME_B2B'] = home['IS_B2B']
         row['AWAY_B2B'] = away['IS_B2B']
         row['EXPECTED_TOTAL'] = row['HOME_PTS_LAST5'] + row['AWAY_PTS_LAST5']

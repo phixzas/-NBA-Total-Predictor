@@ -7,7 +7,7 @@ An XGBoost machine-learning app that estimates total points for upcoming NBA gam
 ## How It Works
 
 1. **Upcoming games:** Retrieves NBA game listings from the ESPN Scoreboard API.
-2. **Team form:** Builds features from recent team scoring, points allowed, pace, field-goal percentage, recent scoring averages, and the gap between game dates. The UI separately reports full days off between games; the model input is capped at four days to match training.
+2. **Team form:** Builds features from recent team scoring, points allowed, pace, field-goal percentage, recent scoring averages, and the uncapped gap between game dates (minimum one day). The UI shows the last game date, actual date gap, full days off, and model input separately.
 3. **Injuries:** Reads the latest official NBA injury-report PDF (refreshed every 15 minutes), including the reported injury reason. Teams that have not submitted a report are shown as pending, not healthy. G League assignments are excluded. Injury statuses are separate from model training; Out and Questionable statuses use the app's adjustment heuristic.
 4. **Prediction:** Adds the home and away injury adjustments to the model's prediction.
 5. **Edge:** Calculates `Predicted Total - Bookmaker Points Line`.
