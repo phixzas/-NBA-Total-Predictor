@@ -184,9 +184,10 @@ for i, g in enumerate(games_today):
 if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True):
     st.subheader("Results")
     st.caption(
-        "Injury reports come from ESPN's live feed, not model retraining, "
-        "and may be delayed."
+        "Injuries come from the official NBA report, not model retraining. "
+        "Teams that have not submitted a report are marked as such."
     )
+    injury_report_caption_shown = False
     for g in games_today:
         home_abbr, away_abbr = g['home'], g['away']
         display = f"{away_abbr} @ {home_abbr}"
@@ -202,6 +203,11 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
         except Exception as error:
             st.error(f"Could not predict {display}: {error}")
             continue
+        if not injury_report_caption_shown:
+            updated_at = result['injuries']['updated_at']
+            if updated_at:
+                st.caption(f"Official NBA injury report updated: {updated_at}")
+            injury_report_caption_shown = True
         pred_home = result['predicted_home']
         pred_away = result['predicted_away']
         pred_total = result['predicted_total']
@@ -213,12 +219,18 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
         away_out = result['injuries']['away']['out_count']
         home_injury_display = (
             home_inj
-            if 'unavailable' in home_inj.lower()
+            if any(
+                marker in home_inj.lower()
+                for marker in ('unavailable', 'not yet submitted')
+            )
             else f"{home_inj} (OUT {home_out})"
         )
         away_injury_display = (
             away_inj
-            if 'unavailable' in away_inj.lower()
+            if any(
+                marker in away_inj.lower()
+                for marker in ('unavailable', 'not yet submitted')
+            )
             else f"{away_inj} (OUT {away_out})"
         )
         hf_last5 = result['recent_points']['home']
@@ -249,9 +261,9 @@ if st.button("🔮 PREDICT ALL GAMES", type="primary", use_container_width=True)
             )
             st.write(
                 f"Last5: HOME {hf_last5:.1f} | AWAY {af_last5:.1f} | "
-                f"Rest (model/calendar days): HOME {home_rest['days']}/"
-                f"{home_rest['actual_days']}d / AWAY {away_rest['days']}/"
-                f"{away_rest['actual_days']}d"
+                f"Rest (model gap, days off): HOME {home_rest['days']} gap, "
+                f"{home_rest['actual_days']} off | AWAY {away_rest['days']} "
+                f"gap, {away_rest['actual_days']} off"
             )
             st.markdown(f":{color}[{badge}]")
             st.divider()

@@ -1,16 +1,28 @@
 from functools import lru_cache
+from io import BytesIO
+import json
 import logging
 from pathlib import Path
 import pickle
 import threading
 import time
 
+from nba_api.stats.static import teams as nba_teams
 import pandas as pd
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 import requests
 
 
 BASE_DIR = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
+NBA_INJURY_REPORT_PAGE = 'https://www.nba.com/players/injury-report'
+NBA_TEAM_NAMES = {
+    team['full_name']: team['abbreviation']
+    for team in nba_teams.get_teams()
+}
+NBA_TEAM_NAMES.update({'LA Clippers': 'LAC', 'LA Lakers': 'LAL'})
+INJURY_STATUSES = {'Out', 'Questionable', 'Probable', 'Available', 'Doubtful'}
 ESPN_TO_NBA = {
     'GS': 'GSW',
     'WSH': 'WAS',
@@ -41,6 +53,7 @@ STAR_PLAYERS = {
 _INJURY_CACHE_UNAVAILABLE = object()
 _INJURY_CACHE = None
 _INJURY_CACHE_TIME = 0
+_INJURY_REPORT_UPDATED_AT = None
 _CACHE_TTL = 900
 _INJURY_CACHE_LOCK = threading.Lock()
 
@@ -87,21 +100,171 @@ def get_team_live_features(team_abbr, hist_df, game_date=None):
         out[f'{col}_LAST10'] = df[col].ewm(span=10, adjust=False).mean().iloc[-1]
         out[f'{col}_SEASON'] = df[col].rolling(20, min_periods=1).mean().iloc[-1]
     last_date = pd.Timestamp(df['GAME_DATE'].iloc[-1]).normalize()
-    rest_real = (target_date - last_date).days
-    if rest_real < 0:
+    rest_gap = (target_date - last_date).days
+    if rest_gap < 0:
         raise ValueError(
             f'{team_abbr} has a recorded game after the prediction date.'
         )
-    rest = max(1, min(rest_real, 4))
+    rest = max(1, min(rest_gap, 4))
     out['REST'] = rest
-    out['REST_REAL'] = rest_real
-    out['B2B'] = 1 if rest == 1 else 0
+    out['REST_REAL'] = max(rest_gap - 1, 0)
+    out['B2B'] = 1 if rest_gap == 1 else 0
     out['LAST_DATE'] = last_date
     return out
 
 
+def _parse_official_injury_report_pages(pages):
+    injuries_by_team = {}
+    team_status = {}
+    current_team = None
+    current_player = None
+    surname_parts = []
+    surname_complete = False
+    team_parts = []
+    team_row_y = None
+    submission_words = []
+    header_words = {
+        'AM', 'Current', 'Date', 'Game', 'Injury', 'Matchup', 'Name', 'of',
+        'Page', 'PM', 'Player', 'Reason', 'Report:', 'Status', 'Team', 'Time',
+        '1', '2', '3',
+    }
+
+    def finish_player():
+        nonlocal current_player
+        if current_player and current_player.get('status') and current_team:
+            reason = ' '.join(current_player['reason']).strip()
+            reason_lower = reason.lower()
+            if not reason_lower.startswith(('g league', 'not with team')):
+                injuries_by_team.setdefault(current_team, []).append({
+                    'name': current_player['name'],
+                    'status': current_player['status'],
+                    'reason': reason,
+                })
+        current_player = None
+
+    def flush_team():
+        nonlocal team_parts, team_row_y, current_team
+        if team_parts:
+            team_name = ' '.join(team_parts)
+            if team_name in NBA_TEAM_NAMES:
+                finish_player()
+                current_team = NBA_TEAM_NAMES[team_name]
+                team_status.setdefault(current_team, 'submitted')
+                submission_words.clear()
+            team_parts = []
+            team_row_y = None
+
+    for page in pages:
+        fragments = []
+
+        def collect_text(text, _, transform, __, ___):
+            if text.strip():
+                x = round(transform[4], 1)
+                y = round(transform[5], 1)
+                for token in text.replace('\n', ' ').split():
+                    fragments.append((x, y, token))
+
+        page.extract_text(visitor_text=collect_text)
+        for x, y, token in fragments:
+            if (
+                y < 80
+                or y > 530
+                or (105 <= y <= 125 and token in header_words)
+            ):
+                continue
+            if 250 <= x < 420:
+                if team_parts and team_row_y is not None and abs(team_row_y - y) > 2:
+                    flush_team()
+                if not team_parts:
+                    team_row_y = y
+                team_parts.append(token)
+                continue
+
+            flush_team()
+            if 420 <= x < 580:
+                if token.endswith(','):
+                    if current_player:
+                        finish_player()
+                    surname_parts.append(token.rstrip(','))
+                    surname_complete = True
+                elif surname_complete:
+                    last_name = ' '.join(surname_parts).replace('- ', '-')
+                    current_player = {
+                        'name': f'{token} {last_name}',
+                        'status': None,
+                        'reason': [],
+                    }
+                    surname_parts = []
+                    surname_complete = False
+                else:
+                    if not surname_parts:
+                        finish_player()
+                    surname_parts.append(token)
+                continue
+
+            if 580 <= x < 660 and current_player and token in INJURY_STATUSES:
+                current_player['status'] = token
+                continue
+
+            if x >= 660:
+                if current_player and current_player.get('status'):
+                    current_player['reason'].append(token)
+                else:
+                    submission_words = (submission_words + [token.upper()])[-4:]
+                    if submission_words[-3:] == ['NOT', 'YET', 'SUBMITTED']:
+                        if current_team:
+                            team_status[current_team] = 'not_submitted'
+                    elif submission_words == ['NO', 'INJURIES', 'TO', 'REPORT']:
+                        if current_team:
+                            team_status[current_team] = 'submitted'
+
+    finish_player()
+    flush_team()
+    if not team_status:
+        raise ValueError('The official NBA report contained no team entries.')
+    return {
+        'players': injuries_by_team,
+        'team_status': team_status,
+    }
+
+
+def _fetch_official_injury_report():
+    response = requests.get(
+        NBA_INJURY_REPORT_PAGE,
+        headers={'User-Agent': 'Mozilla/5.0'},
+        timeout=20,
+    )
+    response.raise_for_status()
+    marker = '"injuryReports":'
+    marker_index = response.text.find(marker)
+    if marker_index < 0:
+        raise ValueError('The official NBA injury report page has no report data.')
+    report_data, _ = json.JSONDecoder().raw_decode(
+        response.text[marker_index + len(marker):]
+    )
+    reports = report_data.get('reports')
+    if not isinstance(reports, list) or not reports:
+        raise ValueError('The official NBA injury report has no PDF reports.')
+    latest_report = reports[-1]
+    report_url = latest_report.get('url', '')
+    if not report_url.startswith(
+        'https://ak-static.cms.nba.com/referee/injury/'
+    ):
+        raise ValueError('The official NBA injury report PDF URL is invalid.')
+
+    pdf_response = requests.get(
+        report_url,
+        headers={'User-Agent': 'Mozilla/5.0'},
+        timeout=20,
+    )
+    pdf_response.raise_for_status()
+    reader = PdfReader(BytesIO(pdf_response.content))
+    parsed_report = _parse_official_injury_report_pages(reader.pages)
+    return parsed_report, report_data.get('lastUpdated')
+
+
 def load_injuries_real(force_refresh=False):
-    global _INJURY_CACHE, _INJURY_CACHE_TIME
+    global _INJURY_CACHE, _INJURY_CACHE_TIME, _INJURY_REPORT_UPDATED_AT
     with _INJURY_CACHE_LOCK:
         if (
             not force_refresh
@@ -113,35 +276,15 @@ def load_injuries_real(force_refresh=False):
             return _INJURY_CACHE
 
         try:
-            response = requests.get(
-                'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries',
-                timeout=15,
+            _INJURY_CACHE, _INJURY_REPORT_UPDATED_AT = (
+                _fetch_official_injury_report()
             )
-            response.raise_for_status()
-            data = response.json()
-            if not isinstance(data, dict) or not isinstance(data.get('injuries'), list):
-                raise ValueError('ESPN returned an invalid injury report.')
-        except (requests.RequestException, ValueError) as error:
-            logger.warning('Could not load the ESPN injury report: %s', error)
+        except (requests.RequestException, PdfReadError, ValueError) as error:
+            logger.warning('Could not load the official NBA injury report: %s', error)
             _INJURY_CACHE = _INJURY_CACHE_UNAVAILABLE
             _INJURY_CACHE_TIME = time.time()
+            _INJURY_REPORT_UPDATED_AT = None
             return None
-        injury_cache = {}
-        for team_entry in data.get('injuries', []):
-            for injury in team_entry.get('injuries', []):
-                athlete = injury.get('athlete', {})
-                name = athlete.get('displayName', 'Unknown')
-                status = injury.get('status', 'Out')
-                athlete_team = athlete.get('team')
-                abbr = (
-                    athlete_team.get('abbreviation', '')
-                    if isinstance(athlete_team, dict)
-                    else ''
-                )
-                if abbr:
-                    abbr = ESPN_TO_NBA.get(abbr, abbr)
-                    injury_cache.setdefault(abbr, []).append({'name': name, 'status': status})
-        _INJURY_CACHE = injury_cache
         _INJURY_CACHE_TIME = time.time()
         return _INJURY_CACHE
 
@@ -149,30 +292,43 @@ def load_injuries_real(force_refresh=False):
 def get_injuries_live(team_abbr):
     injury_report = load_injuries_real()
     if injury_report is None:
-        return 'ESPN injury report unavailable', 0, 0.0
-    players = injury_report.get(team_abbr, [])
+        return 'Official NBA injury report unavailable', 0, 0.0
+    status = injury_report['team_status'].get(team_abbr)
+    if status != 'submitted':
+        return 'Official NBA report not yet submitted', 0, 0.0
+    players = injury_report['players'].get(team_abbr, [])
     if not players:
-        return 'Healthy', 0, 0.0
+        return 'No injuries listed in official NBA report', 0, 0.0
     out_count = 0
     adjustment = 0.0
     parts = []
     for player in players:
         name = player['name']
         status = player['status']
+        reason = player.get('reason', '')
+        if reason.lower().startswith('injury/illness -'):
+            reason = reason[len('Injury/Illness -'):].strip()
+        status_detail = f'{status} - {reason}' if reason else status
         status_lower = status.lower()
         if 'out' in status_lower and 'doubt' not in status_lower:
             out_count += 1
             if name in STAR_PLAYERS:
                 adjustment += STAR_PLAYERS[name]
-                parts.append(f'{name} (Out ⭐ {STAR_PLAYERS[name]:+.1f})')
+                parts.append(
+                    f'{name} ({status_detail} ⭐ {STAR_PLAYERS[name]:+.1f})'
+                )
             else:
                 adjustment -= 1.0
-                parts.append(f'{name} (Out)')
+                parts.append(f'{name} ({status_detail})')
         elif 'day-to-day' in status_lower or 'questionable' in status_lower or 'doubtful' in status_lower or 'doubt' in status_lower:
             adjustment -= 0.5
-            parts.append(f'{name} ({status} ⭐)' if name in STAR_PLAYERS else f'{name} ({status})')
+            parts.append(
+                f'{name} ({status_detail} ⭐)'
+                if name in STAR_PLAYERS
+                else f'{name} ({status_detail})'
+            )
         else:
-            parts.append(f'{name} ({status})')
+            parts.append(f'{name} ({status_detail})')
     adjustment = max(adjustment, -8.0)
     return ', '.join(parts), out_count, adjustment
 
@@ -283,6 +439,8 @@ def predict_game(home_abbr, away_abbr, line, game_date=None):
         'injuries': {
             'home': {'report': home_injuries, 'out_count': home_out},
             'away': {'report': away_injuries, 'out_count': away_out},
+            'source': 'Official NBA',
+            'updated_at': _INJURY_REPORT_UPDATED_AT,
         },
         'recent_points': {
             'home': home_features['PTS_LAST5'],

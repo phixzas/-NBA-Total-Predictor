@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pandas as pd
 import requests
@@ -11,10 +11,12 @@ class LiveFeatureTests(unittest.TestCase):
     def setUp(self):
         prediction_service._INJURY_CACHE = None
         prediction_service._INJURY_CACHE_TIME = 0
+        prediction_service._INJURY_REPORT_UPDATED_AT = None
 
     def tearDown(self):
         prediction_service._INJURY_CACHE = None
         prediction_service._INJURY_CACHE_TIME = 0
+        prediction_service._INJURY_REPORT_UPDATED_AT = None
 
     def make_history(self, last_game_date):
         return pd.DataFrame([{
@@ -39,7 +41,7 @@ class LiveFeatureTests(unittest.TestCase):
             game_date='2026-12-07',
         )
 
-        self.assertEqual(features['REST_REAL'], 5)
+        self.assertEqual(features['REST_REAL'], 4)
         self.assertEqual(features['REST'], 4)
         self.assertEqual(features['B2B'], 0)
 
@@ -50,43 +52,114 @@ class LiveFeatureTests(unittest.TestCase):
             game_date='2026-12-07',
         )
 
-        self.assertEqual(features['REST_REAL'], 1)
+        self.assertEqual(features['REST_REAL'], 0)
         self.assertEqual(features['REST'], 1)
         self.assertEqual(features['B2B'], 1)
 
     @patch(
         'prediction_service.requests.get',
-        side_effect=requests.Timeout('ESPN timeout'),
+        side_effect=requests.Timeout('official report timeout'),
     )
     def test_injury_feed_failure_is_not_reported_as_healthy(self, get):
         report, out_count, adjustment = prediction_service.get_injuries_live('IND')
 
-        self.assertEqual(report, 'ESPN injury report unavailable')
+        self.assertEqual(report, 'Official NBA injury report unavailable')
         self.assertEqual(out_count, 0)
         self.assertEqual(adjustment, 0.0)
         get.assert_called_once()
 
-    @patch('prediction_service.requests.get')
-    def test_espn_team_alias_is_normalized_for_injury_lookup(self, get):
-        response = Mock()
-        response.json.return_value = {
-            'injuries': [{
-                'injuries': [{
-                    'athlete': {
-                        'displayName': 'Tobias Harris',
-                        'team': {'abbreviation': 'SA'},
-                    },
-                    'status': 'Out',
-                }],
+    def test_submitted_official_status_is_used_for_injury_adjustment(self):
+        with patch.object(
+            prediction_service,
+            'load_injuries_real',
+            return_value={
+                'players': {
+                    'MIA': [{
+                        'name': 'Giannis Antetokounmpo',
+                        'status': 'Questionable',
+                        'reason': 'Injury/Illness - Left Toe Soreness',
+                    }],
+                },
+                'team_status': {'MIA': 'submitted'},
+            },
+        ):
+            report, out_count, adjustment = prediction_service.get_injuries_live(
+                'MIA'
+            )
+
+        self.assertIn(
+            'Giannis Antetokounmpo (Questionable - Left Toe Soreness',
+            report,
+        )
+        self.assertEqual(out_count, 0)
+        self.assertEqual(adjustment, -0.5)
+
+    def test_official_report_parser_maps_teams_and_pending_submissions(self):
+        fragments = [
+            (265, 100, 'Miami'),
+            (293, 100, 'Heat'),
+            (426, 100, 'Antetokounmpo,'),
+            (497, 100, 'Giannis'),
+            (586, 100, 'Questionable'),
+            (667, 100, 'Injury/Illness'),
+            (727, 100, '-'),
+            (745, 100, 'Left'),
+            (762, 100, 'Toe'),
+            (780, 100, 'Soreness'),
+            (426, 122, 'Donaldson,'),
+            (474, 122, 'Tre'),
+            (586, 122, 'Out'),
+            (667, 122, 'G'),
+            (675, 122, 'League'),
+            (265, 150, 'Boston'),
+            (296, 150, 'Celtics'),
+            (667, 150, 'NOT'),
+            (687, 150, 'YET'),
+            (704, 150, 'SUBMITTED'),
+        ]
+
+        class FakePage:
+            def extract_text(self, visitor_text):
+                for x, y, text in fragments:
+                    visitor_text(
+                        f'{text}\n',
+                        None,
+                        [1, 0, 0, 1, x, y],
+                        None,
+                        10,
+                    )
+
+        parsed = prediction_service._parse_official_injury_report_pages(
+            [FakePage()]
+        )
+
+        self.assertEqual(parsed['team_status']['MIA'], 'submitted')
+        self.assertEqual(parsed['team_status']['BOS'], 'not_submitted')
+        self.assertEqual(
+            parsed['players']['MIA'],
+            [{
+                'name': 'Giannis Antetokounmpo',
+                'status': 'Questionable',
+                'reason': 'Injury/Illness - Left Toe Soreness',
             }],
-        }
-        get.return_value = response
+        )
 
-        report, out_count, adjustment = prediction_service.get_injuries_live('SAS')
+    def test_unsubmitted_team_is_not_reported_as_healthy(self):
+        with patch.object(
+            prediction_service,
+            'load_injuries_real',
+            return_value={
+                'players': {},
+                'team_status': {'BOS': 'not_submitted'},
+            },
+        ):
+            report, out_count, adjustment = prediction_service.get_injuries_live(
+                'BOS'
+            )
 
-        self.assertIn('Tobias Harris (Out)', report)
-        self.assertEqual(out_count, 1)
-        self.assertEqual(adjustment, -1.0)
+        self.assertEqual(report, 'Official NBA report not yet submitted')
+        self.assertEqual(out_count, 0)
+        self.assertEqual(adjustment, 0.0)
 
 
 if __name__ == '__main__':

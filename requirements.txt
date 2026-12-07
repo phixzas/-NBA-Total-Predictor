@@ -7,3 +7,4 @@ xgboost==3.4.1
 fastapi
 uvicorn[standard]
 nba_api
+pypdf
