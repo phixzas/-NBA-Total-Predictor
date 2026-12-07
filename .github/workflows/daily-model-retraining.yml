@@ -39,7 +39,7 @@ jobs:
         run: python -c "from training_service import retrain_models; print(retrain_models())"
 
       - name: Commit updated model artifacts
-        shell: pwsh
+        shell: powershell
         run: |
           git diff --quiet -- nba_total_model.pkl feature_cols.pkl nba_5years_history.csv
           $diffExitCode = $LASTEXITCODE
