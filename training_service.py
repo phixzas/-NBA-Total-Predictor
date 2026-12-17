@@ -67,7 +67,7 @@ def _load_or_fetch_raw_games(progress_callback=None):
         try:
             df_fresh = _fetch_one_season(season)
         except Exception as e:
-            log(f"⚠️ Could not fetch {season}, using cache only: {e}")
+            log(f"Could not fetch {season}, using cache only: {e}")
             continue
         # Keep only NEW GAME_IDs - this is how latest game enters
         if 'GAME_ID' in df_fresh.columns:
@@ -85,13 +85,13 @@ def _load_or_fetch_raw_games(progress_callback=None):
 
     games = pd.concat([games_old] + new_rows, ignore_index=True)
     games.to_csv(RAW_FILE, index=False)
-    log(f"✅ Added {sum(len(x) for x in new_rows)} new rows. New total: {len(games)}")
+    log(f"Added {sum(len(x) for x in new_rows)} new rows. New total: {len(games)}")
     return games, sum(len(x) for x in new_rows)
 
-def retrain_models(progress_callback=None):
-    return _retrain_models(progress_callback)
+def retrain_models(progress_callback=None, force_retrain=False):
+    return _retrain_models(progress_callback, force_retrain=force_retrain)
 
-def _retrain_models(progress_callback=None):
+def _retrain_models(progress_callback=None, force_retrain=False):
     def log(msg):
         print(msg)
         if progress_callback:
@@ -101,7 +101,7 @@ def _retrain_models(progress_callback=None):
     games, new_count = _load_or_fetch_raw_games(progress_callback)
 
     # If no new game and model already exists, skip retrain
-    if new_count == 0 and Path(MODEL_FILE).exists() and Path(HISTORY_FILE).exists():
+    if not force_retrain and new_count == 0 and Path(MODEL_FILE).exists() and Path(HISTORY_FILE).exists():
         hist = pd.read_csv(HISTORY_FILE, parse_dates=['GAME_DATE'])
         return {
             "status": "skipped",
